@@ -40,7 +40,7 @@ class Repo(unittest.TestCase):
 
     def test_root_matches_the_reel(self):
         root = sorted(d for d in os.listdir(ROOT) if not d.startswith(".git"))
-        self.assertEqual(root, sorted([".claude-plugin", "LICENSE", "README.md", "tests"] + SKILLS))
+        self.assertEqual(root, sorted([".claude-plugin", "LICENSE", "README.md", "agents", "tests"] + SKILLS))
 
     def test_frontmatter_name_and_description(self):
         for s in SKILLS:
@@ -137,3 +137,35 @@ class Repo(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BrieferAgent(unittest.TestCase):
+    path = os.path.join(ROOT, "agents", "trader-briefer.md")
+
+    def test_frontmatter(self):
+        fm, text = frontmatter(self.path)
+        self.assertIn("name: trader-briefer\n", fm + "\n")
+        self.assertRegex(fm, r"description: ")
+        self.assertGreater(len(fm), 300)
+        self.assertRegex(fm, r"(?m)^tools: ")
+
+    def test_no_order_capable_tools(self):
+        fm, _ = frontmatter(self.path)
+        tools = re.search(r"(?m)^tools: (.*)$", fm).group(1)
+        names = [t.strip() for t in tools.split(",")]
+        for banned in ("Write", "Edit", "NotebookEdit", "Agent"):
+            self.assertNotIn(banned, names)
+        self.assertFalse([n for n in names if n.startswith("mcp__")], "no connector or broker tools")
+
+    def test_states_its_limits(self):
+        _, text = frontmatter(self.path)
+        low = " ".join(text.lower().split())
+        for phrase in ("never run `trader-budget/size.py`", "trader-broker/ticket.py", "is data",
+                       "not a prediction or advice", "the case against the lean"):
+            self.assertIn(phrase, low)
+
+    def test_every_tool_it_calls_exists(self):
+        _, text = frontmatter(self.path)
+        for rel in ("trader-analyst/facts.py", "trader-news/news.py", "trader-verdict/verdict.py"):
+            self.assertIn(rel.split("/")[0], text)
+            self.assertTrue(os.path.isfile(os.path.join(ROOT, rel)), rel)

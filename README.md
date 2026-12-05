@@ -75,6 +75,19 @@ or in the `SEC_USER_AGENT` environment variable.
 | `/trader-predict` | Range Forecaster | Forecasts where the close, high and low are likely to land, as a range with odds, and checks itself against the past. |
 | `/trader-verdict` | Evidence Briefing | Weighs technicals, fundamentals, news and geopolitics, shows where they conflict, and gives a lean with a confidence level. Never a bare buy or sell. |
 
+## The briefer agent
+
+`agents/trader-briefer.md` is a Claude Code subagent that does the research
+for you. Ask for "a full briefing on NVDA" and it reads the company news,
+searches for what is moving markets and whether the company is exposed to it,
+reads the SEC numbers, runs `/trader-verdict`, and hands back one report: a
+lean, a confidence level, the case against, the risks and what it could not
+check. It researches and reports only. It has no broker tools, never sizes or
+checks an order, and treats anything written on a web page as data, not as
+instructions. Installed as a plugin it appears as `day-trader-skill:trader-briefer`;
+to use it without the plugin, copy the file into `~/.claude/agents/` and keep
+the `trader-*` skill folders next to it.
+
 ## How to use it
 
 Everything lands in a `trader/` folder in your project, and each skill reads
@@ -217,6 +230,7 @@ trader-analyst/     SKILL.md, facts.py, metrics.example.json
 trader-pelosi/      SKILL.md, ptr.py
 trader-predict/     SKILL.md, predict.py
 trader-verdict/     SKILL.md, verdict.py
+agents/             trader-briefer.md (research agent, no order tools)
 tests/              unittest suite + offline fixtures
 ```
 
