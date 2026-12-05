@@ -40,7 +40,7 @@ class Repo(unittest.TestCase):
 
     def test_root_matches_the_reel(self):
         root = sorted(d for d in os.listdir(ROOT) if not d.startswith(".git"))
-        self.assertEqual(root, sorted([".claude-plugin", "LICENSE", "README.md", "agents", "tests"] + SKILLS))
+        self.assertEqual(root, sorted([".claude", ".claude-plugin", "LICENSE", "README.md", "agents", "tests"] + SKILLS))
 
     def test_frontmatter_name_and_description(self):
         for s in SKILLS:
@@ -169,6 +169,12 @@ class BrieferAgent(unittest.TestCase):
         for rel in ("trader-analyst/facts.py", "trader-news/news.py", "trader-verdict/verdict.py"):
             self.assertIn(rel.split("/")[0], text)
             self.assertTrue(os.path.isfile(os.path.join(ROOT, rel)), rel)
+
+    def test_cloud_session_copy_matches_the_plugin_copy(self):
+        # cloud sessions of this repo load .claude/agents; the plugin loads agents/
+        with open(self.path, encoding="utf-8") as a, \
+                open(os.path.join(ROOT, ".claude", "agents", "trader-briefer.md"), encoding="utf-8") as b:
+            self.assertEqual(a.read(), b.read(), "run: cp agents/trader-briefer.md .claude/agents/")
 
     def test_lawful_rules_are_written_down(self):
         _, text = frontmatter(self.path)

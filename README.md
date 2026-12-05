@@ -86,7 +86,12 @@ check. It researches and reports only. It has no broker tools, never sizes or
 checks an order, and treats anything written on a web page as data, not as
 instructions. Installed as a plugin it appears as `day-trader-skill:trader-briefer`;
 to use it without the plugin, copy the file into `~/.claude/agents/` and keep
-the `trader-*` skill folders next to it.
+the `trader-*` skill folders next to it. A copy also lives in
+`.claude/agents/`, so a Claude Code cloud session started from this repository
+has the agent with nothing installed on your computer. The cloud environment
+must allow query1/query2.finance.yahoo.com, feeds.finance.yahoo.com,
+www.sec.gov and data.sec.gov. Edit `agents/trader-briefer.md`, then copy it
+over: a test fails if the two drift apart.
 
 ## How to use it
 
