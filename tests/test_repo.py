@@ -169,3 +169,10 @@ class BrieferAgent(unittest.TestCase):
         for rel in ("trader-analyst/facts.py", "trader-news/news.py", "trader-verdict/verdict.py"):
             self.assertIn(rel.split("/")[0], text)
             self.assertTrue(os.path.isfile(os.path.join(ROOT, rel)), rel)
+
+    def test_lawful_rules_are_written_down(self):
+        _, text = frontmatter(self.path)
+        low = " ".join(text.lower().split())
+        for phrase in ("material non-public information", "meant to move a price",
+                       "do not get around paywalls", "no orders, no sizing"):
+            self.assertIn(phrase, low)
