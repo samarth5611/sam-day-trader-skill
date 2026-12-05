@@ -10,7 +10,7 @@ description: >-
   Then proves itself: a walk-forward backtest re-makes the same forecast on
   every past day using only what was known that day and reports how often the
   real close landed inside, next to a plain bell-curve range, and says
-  calibrated, too narrow or too wide. No drift is added and nothing is placed.
+  calibrated, too narrow or too wide. Centred on today's close and nothing is placed.
   Use when the user says "predict TSLA", "where will it close", "how far can
   it move", "what is the range for tomorrow", "expected move", "how wide
   should my stop be", "forecast this week", or before /trader-exit to sanity
@@ -31,8 +31,8 @@ Most people who day trade lose money, and a tidy range does not change that.
 
 ```bash
 python3 "${CLAUDE_SKILL_DIR}/predict.py" forecast TSLA                 # next session and next 5, 80 % range
-python3 "${CLAUDE_SKILL_DIR}/predict.py" forecast TSLA --level 90 --horizons 1 3 5
-python3 "${CLAUDE_SKILL_DIR}/predict.py" forecast TSLA --write         # -> trader/predict.json
+python3 "${CLAUDE_SKILL_DIR}/predict.py" forecast TSLA --level 90 --horizons 1,3,5
+python3 "${CLAUDE_SKILL_DIR}/predict.py" forecast TSLA --write         # -> trader/predict.json (or --out FILE)
 python3 "${CLAUDE_SKILL_DIR}/predict.py" backtest TSLA                 # only the walk-forward check
 python3 "${CLAUDE_SKILL_DIR}/predict.py" forecast --offline chart.json # a saved Yahoo daily chart
 ```
@@ -50,7 +50,9 @@ Standard library Python, no keys, one Yahoo request per ticker.
 4. Forecast = last close x exp(volatility now x a quantile of the pool). The
    close range is the middle `level` % of the pool. The ceiling and the floor
    are the one-sided quantiles the high and the low have stayed inside.
-5. No drift. The middle of the range is today's close.
+5. The pool carries the stock's own past trend, so its median close is moved
+   back to zero. The median of every range is today's close, not tilted up
+   for a stock that has rallied or down for one that has sold off.
 
 ## How to run it
 
@@ -58,7 +60,9 @@ Standard library Python, no keys, one Yahoo request per ticker.
    level 80.
 2. Run `forecast`. Show the numbers as the tool printed them.
 3. Read the check line aloud. This is the part that matters:
-   - **Calibrated** (hit within 5 points of the target): the range has been
+   - **Calibrated** (hit within the printed tolerance of the target, 3 points
+     or more; wider for longer horizons because their windows overlap and
+     there are fewer independent tests): the range has been
      honest on this stock. Use it.
    - **Too narrow**: real prices left the range more often than promised.
      Say so, and widen any stop or target set from it.
@@ -76,11 +80,11 @@ Sample run on made-up (synthetic) prices, to show the layout:
 
 ```
 Next 5 sessions (80% range)
-  Close lands between  $121.62 and $129.72   (-3.1% to +3.4%)
-  High stays under     $130.77   (+4.2%)
-  Low stays above      $120.39   (-4.0%)
-  Check on 750 past days: Calibrated: the real close landed inside 81% of the time (target 80%).
-    ceiling held 91%, floor held 90% (target 90% each); a bell-curve range hit 78%
+  Close lands between  $121.36 and $129.44   (-3.3% to +3.2%)
+  High stays under     $130.49   (+4.0%)
+  Low stays above      $120.13   (-4.2%)
+  Check on 750 past days (about 150 independent): Calibrated: the real close landed inside 81% of the time (target 80%, give or take 7 points).
+    ceiling held 90%, floor held 92% (target 90% each); a bell-curve range hit 78%
 ```
 
 - The close range is where the day ends. 1 day in 10 ends above it and 1 in

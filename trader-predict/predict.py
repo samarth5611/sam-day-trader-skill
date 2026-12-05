@@ -6,8 +6,9 @@ Forecasts where a stock's close, high and low are likely to land over the next
 against the stock's own past so you can see whether the odds can be trusted.
 
     python3 predict.py forecast TSLA                    # next session and next 5, 80 % range
-    python3 predict.py forecast TSLA --level 90 --horizons 1 3 5
+    python3 predict.py forecast TSLA --level 90 --horizons 1,3,5
     python3 predict.py forecast TSLA --write            # also save trader/predict.json
+    python3 predict.py forecast TSLA --json             # only JSON, for other tools
     python3 predict.py backtest TSLA                    # walk-forward check, no forecast
     python3 predict.py forecast --offline chart.json    # saved Yahoo daily chart, no network
 
@@ -24,7 +25,8 @@ How it works (plain statistics, no black box):
      range is the middle `level` % of the pool; the high ceiling and the low
      floor are the one-sided quantiles that the highest high and the lowest
      low stay inside `level`+ % of the time.
-  5. No drift is added. The best guess for the middle is today's close.
+  5. The pool carries the stock's own past trend, so its median close is moved
+     back to zero: the median of every range is today's close.
 
 The backtest is walk-forward: at every past day it uses ONLY the data known
 that day, makes the same forecast, and records whether the real close landed
@@ -58,6 +60,7 @@ LAMBDA = 0.94         # EWMA decay for the volatility
 WARM = 21             # returns used to start the EWMA
 MIN_POOL = 120        # past samples needed before a forecast is made
 MIN_TESTS = 60        # walk-forward points needed to report a coverage
+MIN_EFFECTIVE = 30    # and independent-ish ones (tests / horizon)
 FLOOR = 1e-4          # smallest daily volatility allowed
 
 
@@ -159,18 +162,24 @@ def quantile(sorted_vals, q):
 
 
 def band(c0, s, pools, level):
-    """The forecast numbers from a pool of (zc, zh, zl) sorted lists."""
+    """The forecast numbers from a pool of (zc, zh, zl) sorted lists.
+
+    The pool carries the stock's own past trend (a stock that rallied for years
+    has mostly positive closes). The median close is moved back to zero so the
+    range is centred on today's close, not tilted by the past.
+    """
     lo_q = (1 - level) / 2
     hi_q = 1 - lo_q
+    m = quantile(pools[0], 0.5)
     return {
-        "close_low": c0 * math.exp(s * quantile(pools[0], lo_q)),
-        "close_high": c0 * math.exp(s * quantile(pools[0], hi_q)),
-        "high_ceiling": c0 * math.exp(s * quantile(pools[1], hi_q)),
-        "low_floor": c0 * math.exp(s * quantile(pools[2], lo_q)),
+        "close_low": c0 * math.exp(s * (quantile(pools[0], lo_q) - m)),
+        "close_high": c0 * math.exp(s * (quantile(pools[0], hi_q) - m)),
+        "high_ceiling": c0 * math.exp(s * (quantile(pools[1], hi_q) - m)),
+        "low_floor": c0 * math.exp(s * (quantile(pools[2], lo_q) - m)),
     }
 
 
-def backtest(bars, h, level):
+def backtest(bars, h, level, record=None):
     """Walk forward over the history: each day uses only what was known that day."""
     closes = [b[3] for b in bars]
     sig = ewma_sigmas(closes)
@@ -192,6 +201,8 @@ def backtest(bars, h, level):
             continue
         c0 = closes[t]
         f = band(c0, sig[t], (zc_l, zh_l, zl_l), level)
+        if record is not None:
+            record.append((t, f))
         real = closes[t + h]
         window = bars[t + 1:t + 1 + h]
         tests += 1
@@ -205,7 +216,12 @@ def backtest(bars, h, level):
         hi_ok += max(b[1] for b in window) <= f["high_ceiling"]
         lo_ok += min(b[2] for b in window) >= f["low_floor"]
     out = {"horizon": h, "level": level, "tests": tests}
-    if tests >= MIN_TESTS:
+    # h-day windows that start on consecutive days overlap, so about tests / h
+    # of them are independent
+    eff = tests / float(h)
+    out["effective_tests"] = round(eff, 1)
+    if tests >= MIN_TESTS and eff >= MIN_EFFECTIVE:
+        out["tolerance"] = max(0.03, 2 * math.sqrt(level * (1 - level) / eff))
         out.update({
             "close_hit": hit / tests,
             "normal_hit": hit_n / tests,
@@ -249,9 +265,10 @@ def verdict(bt):
     if "close_hit" not in bt:
         return "Too little history to check these ranges (%d tests)." % bt["tests"]
     gap = (bt["close_hit"] - bt["target_close"]) * 100
-    if abs(gap) <= 5:
-        return "Calibrated: the real close landed inside %.0f%% of the time (target %.0f%%)." % (
-            bt["close_hit"] * 100, bt["target_close"] * 100)
+    if abs(gap) <= bt["tolerance"] * 100:
+        return ("Calibrated: the real close landed inside %.0f%% of the time (target %.0f%%, "
+                "give or take %.0f points)." % (bt["close_hit"] * 100, bt["target_close"] * 100,
+                                                bt["tolerance"] * 100))
     if gap < 0:
         return ("Too narrow: the real close landed inside only %.0f%% of the time (target %.0f%%). "
                 "Trust this range less." % (bt["close_hit"] * 100, bt["target_close"] * 100))
@@ -261,6 +278,17 @@ def verdict(bt):
 
 
 def run_forecast(args):
+    if args.json:
+        import contextlib
+        import io
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = run_forecast_report(args)
+        return rc
+    return run_forecast_report(args)
+
+
+def run_forecast_report(args):
     sym, bars = load(args)
     level = args.level / 100.0
     rows = []
@@ -280,23 +308,25 @@ def run_forecast(args):
             f["close_low"], f["close_high"], pct(f["close_low"], c0), pct(f["close_high"], c0)))
         print("  High stays under     $%.2f   (%s)" % (f["high_ceiling"], pct(f["high_ceiling"], c0)))
         print("  Low stays above      $%.2f   (%s)" % (f["low_floor"], pct(f["low_floor"], c0)))
-        print("  Check on %d past days: %s" % (bt["tests"], verdict(bt)))
+        print("  Check on %d past days (about %.0f independent): %s" % (
+            bt["tests"], bt["effective_tests"], verdict(bt)))
         if "close_hit" in bt:
             print("    ceiling held %.0f%%, floor held %.0f%% (target %.0f%% each); "
                   "a bell-curve range hit %.0f%%" % (
                       bt["high_hit"] * 100, bt["low_hit"] * 100, bt["target_side"] * 100,
                       bt["normal_hit"] * 100))
-    print("\nA range, not a prediction: the middle is today's close with no drift added. "
-          "Earnings, news and halts can break any range. Not financial advice.")
+    print("\nA range, not a prediction: the median is today's close, with the stock's own past "
+          "trend taken out. Earnings, news and halts can break any range. Not financial advice.")
     if args.write:
-        path = args.write if isinstance(args.write, str) else os.path.join("trader", "predict.json")
+        path = args.out or os.path.join("trader", "predict.json")
         os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
         with open(path, "w", encoding="utf-8") as fh:
             json.dump({"created_by": "trader-predict", "symbol": sym, "as_of": last_day,
                        "level": args.level, "forecasts": rows}, fh, indent=2)
         print("Wrote %s." % path)
     if args.json:
-        print(json.dumps({"symbol": sym, "as_of": last_day, "forecasts": rows}, indent=2))
+        sys.__stdout__.write(json.dumps({"symbol": sym, "as_of": last_day, "forecasts": rows},
+                                        indent=2) + "\n")
     return 0
 
 
@@ -331,26 +361,44 @@ def load(args):
     return sym, bars
 
 
-def main(argv=None):
+def horizon_list(text):
+    try:
+        out = [int(x) for x in text.split(",") if x.strip()]
+    except ValueError:
+        raise argparse.ArgumentTypeError("use whole numbers like 1,5")
+    if not out:
+        raise argparse.ArgumentTypeError("give at least one horizon, like 1,5")
+    return out
+
+
+def build_parser():
     p = argparse.ArgumentParser(description="Range forecaster (trader-predict).")
     sub = p.add_subparsers(dest="cmd", required=True)
     for name, fn, helptext in (("forecast", run_forecast, "close, high and low ranges"),
                                ("backtest", run_backtest, "walk-forward check only")):
         s = sub.add_parser(name, help=helptext)
         s.add_argument("symbol", nargs="?")
-        s.add_argument("--horizons", type=int, nargs="+", default=[1, 5],
-                       help="sessions ahead (default 1 5)")
+        s.add_argument("--horizons", type=horizon_list, default=[1, 5],
+                       help="sessions ahead, comma separated (default 1,5)")
         s.add_argument("--level", type=float, default=80.0,
                        help="odds the close lands inside the range, percent (default 80)")
         s.add_argument("--offline", help="a saved Yahoo daily chart JSON (.json or .json.gz)")
         s.set_defaults(fn=fn)
         if name == "forecast":
-            s.add_argument("--write", nargs="?", const=True, default=False,
-                           help="save the result (default trader/predict.json)")
-            s.add_argument("--json", action="store_true")
-    args = p.parse_args(argv)
+            s.add_argument("--write", action="store_true",
+                           help="save the result to trader/predict.json (or --out)")
+            s.add_argument("--out", help="where --write saves it")
+            s.add_argument("--json", action="store_true",
+                           help="print only JSON, no report")
+    return p
+
+
+def main(argv=None):
+    args = build_parser().parse_args(argv)
     if not 50 <= args.level <= 99:
         raise SystemExit("error: --level must be between 50 and 99")
+    if getattr(args, "out", None) and not args.write:
+        raise SystemExit("error: --out only goes with --write")
     if any(h < 1 or h > 20 for h in args.horizons):
         raise SystemExit("error: --horizons must be between 1 and 20 sessions")
     return args.fn(args)
